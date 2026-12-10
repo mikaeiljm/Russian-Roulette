@@ -1,0 +1,24 @@
+# Local secrets and environment configuration
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# PocketBase local databases, generated files, and binaries
+**/pb_data/
+**/pb_test_data/
+**/pocketbase
+**/pocketbase.exe
+
+# Dependencies and generated frontend output
+**/node_modules/
+**/dist/
+**/build/
+**/coverage/
+
+# Logs and temporary files
+*.log
+**/wget-log
+.DS_Store

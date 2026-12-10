@@ -1,0 +1,9 @@
+{
+  "name": "online-russian-roulette-backend",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "for file in test/*.test.mjs; do node \"$file\" || exit 1; done",
+    "test:rooms": "node test/rooms.integration.mjs"
+  }
+}
