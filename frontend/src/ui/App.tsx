@@ -23,6 +23,14 @@ export default function App() {
   const roomMatch = pathname.match(/^\/rooms\/([^/]+)$/);
   const isRoom = Boolean(roomMatch);
 
+  async function goHome() {
+    if (roomMatch) {
+      try { await roomApi.leave(decodeURIComponent(roomMatch[1])); }
+      catch { /* The PocketBase realtime close hook remains the fallback for a lost request. */ }
+    }
+    navigate('/');
+  }
+
   useEffect(() => {
     if (!ready) return;
     if (!user && (isLobby || isRoom)) navigate('/');
@@ -31,9 +39,14 @@ export default function App() {
 
   useEffect(() => {
     if (!ready || !user || pathname !== '/') return;
-    void roomApi.reconnection().then(state => {
+    void roomApi.reconnection().then(async state => {
       if (state.status === 'reconnect' || state.status === 'finished') navigate('/rooms');
-      else if (state.roomId && ['active', 'opponent-disconnected'].includes(state.status)) navigate(`/rooms/${state.roomId}`);
+      else if (state.roomId && state.status === 'active') {
+        // Landing on Home means the player left the room. Record that with the
+        // same server transition as the Leave button before showing the lobby.
+        await roomApi.leave(state.roomId);
+        navigate('/rooms');
+      } else if (state.roomId && state.status === 'opponent-disconnected') navigate(`/rooms/${state.roomId}`);
     }).catch(() => {});
   }, [ready, user, pathname]);
 
@@ -43,7 +56,7 @@ export default function App() {
 
   return <main className="site-shell">
     <header className="site-header">
-      <a className="wordmark" href="/" onClick={(event) => { event.preventDefault(); navigate('/'); }} aria-label="Last Chamber home">LAST CHAMBER</a>
+      <a className="wordmark" href="/" onClick={(event) => { event.preventDefault(); void goHome(); }} aria-label="Last Chamber home">LAST CHAMBER</a>
       <nav className="main-nav" aria-label="Main navigation">
         {isLobby ? <a href="/" onClick={(event) => { event.preventDefault(); navigate('/'); }}>Home</a> : <a href="#how-to-play">How to play</a>}
       </nav>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } fro
 import { pb, roomApi, type ReconnectionState, type Room } from '../lib/pocketbase';
 import { navigate } from '../app/navigation';
 import { useAuth } from '../auth/AuthProvider';
+import { RejoinNotice } from './RejoinNotice';
 
 function errorText(error: unknown): string {
   if (error && typeof error === 'object' && 'response' in error) {
@@ -23,7 +24,7 @@ export function RoomLobby() {
   const [coins, setCoins] = useState<number | null>(null);
   const [balanceError, setBalanceError] = useState('');
   const [reconnection, setReconnection] = useState<ReconnectionState | null>(null);
-  const [countdown, setCountdown] = useState(15);
+  const [countdown, setCountdown] = useState(0);
 
   const refreshBalance = useCallback(async () => {
     try { setCoins((await roomApi.account()).coins); setBalanceError(''); }
@@ -53,17 +54,34 @@ export function RoomLobby() {
   const refreshReconnection = useCallback(async () => {
     try {
       const state = await roomApi.reconnection();
+      if (state.status === 'active' && state.roomId) {
+        // Returning to the lobby from an active table starts the server grace
+        // period, including browser-history navigation that bypassed Leave.
+        const left = await roomApi.leave(state.roomId);
+        if ('game' in left && left.status === 'in_progress' && left.game?.disconnectedPlayer === user?.id) {
+          const recovery: ReconnectionState = {
+            status: 'reconnect', roomId: left.id,
+            reconnectExpiresAt: left.game?.reconnectExpiresAt ?? undefined,
+            reconnectSecondsRemaining: left.game?.reconnectSecondsRemaining,
+          };
+          setReconnection(recovery);
+          setCountdown(recovery.reconnectSecondsRemaining ?? 0);
+          return;
+        }
+        const latest = await roomApi.reconnection();
+        setReconnection(latest);
+        setCountdown(latest.reconnectSecondsRemaining ?? 0);
+        return;
+      }
       setReconnection(state);
-      if (state.roomId && ['active', 'opponent-disconnected'].includes(state.status)) navigate(`/rooms/${state.roomId}`);
+      setCountdown(state.reconnectSecondsRemaining ?? 0);
+      if (state.roomId && state.status === 'opponent-disconnected') navigate(`/rooms/${state.roomId}`);
     } catch { /* The lobby remains usable if the optional recovery check is unavailable. */ }
-  }, []);
+  }, [user?.id]);
   useEffect(() => { void refreshReconnection(); }, [refreshReconnection]);
   useEffect(() => {
-    const expiresAt = reconnection?.reconnectExpiresAt;
-    if (reconnection?.status !== 'reconnect' || !expiresAt) return;
-    const update = () => setCountdown(Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000)));
-    update();
-    const timer = window.setInterval(() => { update(); void refreshReconnection(); }, 1000);
+    if (reconnection?.status !== 'reconnect') return;
+    const timer = window.setInterval(() => { setCountdown(value => Math.max(0, value - 1)); void refreshReconnection(); }, 1000);
     return () => window.clearInterval(timer);
   }, [reconnection?.status, reconnection?.reconnectExpiresAt, refreshReconnection]);
   useEffect(() => {
@@ -120,9 +138,8 @@ export function RoomLobby() {
   if (reconnection?.status === 'reconnect' && reconnection.roomId) return <section className="lobby-page reconnect-page" aria-labelledby="lobby-title">
     <p className="eyebrow">MATCH PAUSED</p>
     <h1 id="lobby-title">Return to your match.</h1>
-    <p className="lead">Your match is still active for {countdown} seconds. Your entry and game progress are preserved.</p>
     {error && <p className="lobby-error" role="alert">{error}</p>}
-    <button className="button button-create" type="button" disabled={busy || countdown === 0} onClick={() => void returnToMatch()}>{busy ? 'Returning…' : 'Return to match'}</button>
+    <RejoinNotice secondsLeft={countdown} busy={busy} onRejoin={() => void returnToMatch()} />
   </section>;
 
   return <section className="lobby-page" aria-labelledby="lobby-title">

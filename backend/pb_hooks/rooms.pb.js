@@ -42,6 +42,7 @@ routerAdd('GET', '/api/account/reconnection', (e) => {
       return e.json(200, {
         status: disconnected === auth.id ? 'reconnect' : 'opponent-disconnected',
         roomId: room.id, reconnectExpiresAt: match.get('reconnectExpiresAt'),
+        reconnectSecondsRemaining: Math.max(0, Math.ceil((Date.parse(match.get('reconnectExpiresAt') || '') - Date.now()) / 1000)),
       });
     }
     return e.json(200, { status: 'active', roomId: room.id });

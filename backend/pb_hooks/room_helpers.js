@@ -24,6 +24,9 @@ module.exports = {
         stateVersion: match.get('stateVersion') || 0,
         disconnectedPlayer: match.get('disconnectedPlayer') || null,
         reconnectExpiresAt: match.get('reconnectExpiresAt') || null,
+        reconnectSecondsRemaining: match.get('disconnectedPlayer') && match.get('reconnectExpiresAt')
+          ? Math.max(0, Math.ceil((Date.parse(match.get('reconnectExpiresAt')) - Date.now()) / 1000))
+          : 0,
         disconnectForfeit: match.get('disconnectForfeit') === true,
         finishReason: match.get('finishReason') || null,
       };

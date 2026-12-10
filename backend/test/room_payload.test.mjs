@@ -13,7 +13,7 @@ test('safe room projection omits all balances and the private chamber position',
   const matchFields = {
     currentPlayer: 'alice', firstPlayer: 'bob', fired: [0, 1], winner: '', loser: '',
     lastShot: { chamber: 1, live: false }, disconnectedPlayer: 'bob',
-    reconnectExpiresAt: '2026-12-10T18:00:15.000Z', disconnectForfeit: false,
+    reconnectExpiresAt: new Date(Date.now() + 5000).toISOString(), disconnectForfeit: false,
     finishReason: '', bullet: 5,
   };
   const match = { get: (field) => matchFields[field] };
@@ -30,6 +30,7 @@ test('safe room projection omits all balances and the private chamber position',
   const payload = roomPayload(app, room);
   assert.deepEqual(payload.players, [{ id: 'alice', username: 'Alice' }, { id: 'bob', username: 'Bob' }]);
   assert.equal(payload.game.disconnectedPlayer, 'bob');
+  assert.ok(payload.game.reconnectSecondsRemaining >= 1 && payload.game.reconnectSecondsRemaining <= 5);
   assert.ok(!JSON.stringify(payload).includes('coins'));
   assert.ok(!Object.hasOwn(payload.game, 'bullet'));
   assert.ok(!JSON.stringify(payload).includes('"bullet"'));

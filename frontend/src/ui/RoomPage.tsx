@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { navigate } from '../app/navigation';
 import { pb, roomApi, type Room } from '../lib/pocketbase';
 import { useAuth } from '../auth/AuthProvider';
 import { Cylinder } from './Cylinder';
+import { RejoinNotice } from './RejoinNotice';
 
 function errorText(error: unknown): string {
   if (error && typeof error === 'object' && 'response' in error) {
@@ -27,7 +28,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(0);
-  const [showReturnNotice, setShowReturnNotice] = useState(false);
+  const leaveRequested = useRef(false);
 
   const acceptRoomState = useCallback((incoming: Room) => {
     setRoom(current => {
@@ -44,6 +45,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
     try {
       const current = await roomApi.get(roomId);
       acceptRoomState(current);
+      setSecondsLeft(current.game?.reconnectSecondsRemaining ?? 0);
       setError('');
     } catch (cause) {
       setError(errorText(cause));
@@ -56,20 +58,41 @@ export function RoomPage({ roomId }: { roomId: string }) {
     let active = true;
     let unsubscribeRoom: (() => void) | null = null;
     let unsubscribeConnect: (() => void) | null = null;
+    // When the lobby already established PocketBase Realtime, this page won't
+    // receive a replay of the initial PB_CONNECT event. Preserve that fact so
+    // a later SSE reconnect can still be distinguished from a page reload.
+    let hasConnectedOnce = pb.realtime.isConnected;
     setLoading(true);
     setError('');
 
+    pb.realtime.subscribe('PB_CONNECT', () => {
+      if (!active) return;
+      // The first event is the initial SSE connection. Later events mean an
+      // established page recovered its realtime connection; resume a server
+      // disconnect automatically unless this page explicitly left the match.
+      if (!hasConnectedOnce) { hasConnectedOnce = true; void refresh(); return; }
+      void (async () => {
+        try {
+          const current = await roomApi.get(roomId);
+          acceptRoomState(current);
+          setSecondsLeft(current.game?.reconnectSecondsRemaining ?? 0);
+          if (!leaveRequested.current && current.status === 'in_progress' && current.game?.disconnectedPlayer === user?.id) {
+            const resumed = await roomApi.reconnect(roomId);
+            acceptRoomState(resumed);
+          }
+        } catch { void refresh(); }
+      })();
+    }, { requestKey: null })
+      .then(stop => { if (active) unsubscribeConnect = stop; else void stop(); })
+      .catch(() => {});
     pb.realtime.subscribe(`rooms/${roomId}`, () => {
       if (active) void refresh();
     }, { requestKey: null }).then((stop) => {
       if (active) unsubscribeRoom = stop;
       else void stop();
     }).catch(() => {
-      // Initial room fetch remains useful when realtime is unavailable.
+      // The authenticated room fetch remains useful when realtime is unavailable.
     });
-    pb.realtime.subscribe('PB_CONNECT', () => { if (active) void refresh(); }, { requestKey: null })
-      .then(stop => { if (active) unsubscribeConnect = stop; else void stop(); })
-      .catch(() => {});
     void refresh();
 
     const refreshWhenVisible = () => {
@@ -85,23 +108,18 @@ export function RoomPage({ roomId }: { roomId: string }) {
       if (unsubscribeRoom) void unsubscribeRoom();
       if (unsubscribeConnect) void unsubscribeConnect();
     };
-  }, [roomId, refresh]);
+  }, [acceptRoomState, roomId, refresh, user?.id]);
 
   useEffect(() => {
     const game = room?.game;
     if (room?.status !== 'in_progress') return;
-    const update = () => {
-      if (game?.disconnectedPlayer && game.reconnectExpiresAt) {
-        setSecondsLeft(Math.max(0, Math.ceil((Date.parse(game.reconnectExpiresAt) - Date.now()) / 1000)));
-      } else {
-        setSecondsLeft(0);
-      }
-      // Realtime is the fast path. This fetch recovers updates if a subscription
-      // was still connecting when a shot or disconnect event was published.
+    setSecondsLeft(game?.disconnectedPlayer ? game.reconnectSecondsRemaining ?? 0 : 0);
+    const timer = window.setInterval(() => {
+      setSecondsLeft(value => Math.max(0, value - 1));
+      // Realtime is the fast path. This fetch recovers missed updates and gets
+      // an authoritative server-calculated countdown without using client time.
       void refresh();
-    };
-    update();
-    const timer = window.setInterval(update, 1000);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [room?.status, room?.game?.disconnectedPlayer, room?.game?.reconnectExpiresAt, refresh]);
 
@@ -116,6 +134,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
 
   async function leaveRoom() {
     if (!window.confirm(room?.status === 'in_progress' ? 'Leave now? You will have 15 seconds to return before the match is forfeited.' : 'Leave this room?')) return;
+    leaveRequested.current = room?.status === 'in_progress';
     setBusy(true); setError('');
     try {
       const result = await roomApi.leave(roomId);
@@ -125,11 +144,12 @@ export function RoomPage({ roomId }: { roomId: string }) {
       // not needed to discover the deadline).
       if ('game' in result && result.status === 'in_progress' && result.game?.disconnectedPlayer === user?.id) {
         acceptRoomState(result);
-        setShowReturnNotice(true);
+        setSecondsLeft(result.game?.reconnectSecondsRemaining ?? 0);
       } else {
         navigate('/rooms');
       }
     } catch (cause) {
+      leaveRequested.current = false;
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
@@ -144,6 +164,7 @@ export function RoomPage({ roomId }: { roomId: string }) {
   async function reconnectMatch() {
     setBusy(true); setError('');
     try {
+      leaveRequested.current = false;
       const current = await roomApi.reconnect(roomId);
       acceptRoomState(current);
       if (current.status === 'finished') navigate('/rooms');
@@ -173,9 +194,9 @@ export function RoomPage({ roomId }: { roomId: string }) {
         {room.players.length < 2 && <div className="game-seat game-seat-bottom empty-seat"><span className="seat-label">PLAYER 2</span><strong className="seat-name">Waiting for a player</strong></div>}
         <div className="table-center">
           <p className="table-status">{room.status === 'in_progress' ? 'GAME IN PROGRESS' : 'OPEN TABLE'}</p>
-          {room.status === 'in_progress' && room.game?.disconnectedPlayer && (showReturnNotice || room.game.disconnectedPlayer !== user?.id) && <div className="lobby-notice" role="status">
-            <p>{room.game.disconnectedPlayer === user?.id ? `You left the match. It is still active, and you have ${secondsLeft} seconds to return. Your entry and game progress are preserved.` : `Your opponent disconnected. Reconnection time remaining: ${secondsLeft} seconds.`}</p>
-            {room.game.disconnectedPlayer === user?.id && <button className="button button-create" type="button" disabled={busy || secondsLeft === 0} onClick={() => void reconnectMatch()}>{busy ? 'Returning…' : 'Return to match'}</button>}
+          {room.status === 'in_progress' && room.game?.disconnectedPlayer === user?.id && <RejoinNotice secondsLeft={secondsLeft} busy={busy} onRejoin={() => void reconnectMatch()} />}
+          {room.status === 'in_progress' && room.game?.disconnectedPlayer && room.game.disconnectedPlayer !== user?.id && <div className="lobby-notice" role="status">
+            <p>Your opponent disconnected. Reconnection time remaining: {secondsLeft} seconds.</p>
           </div>}
           {room.status !== 'waiting' && <>
             <Cylinder fired={room.game?.fired ?? []} />

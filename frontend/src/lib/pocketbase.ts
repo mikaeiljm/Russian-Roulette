@@ -16,6 +16,7 @@ export type GameState = {
   stateVersion: number;
   disconnectedPlayer: string | null;
   reconnectExpiresAt: string | null;
+  reconnectSecondsRemaining: number;
   disconnectForfeit: boolean;
   finishReason: string | null;
 };
@@ -33,6 +34,7 @@ export type ReconnectionState = {
   status: 'none' | 'active' | 'reconnect' | 'opponent-disconnected' | 'finished';
   roomId?: string;
   reconnectExpiresAt?: string;
+  reconnectSecondsRemaining?: number;
   result?: { winner: string; loser: string; winnerUsername: string; loserUsername: string };
 };
 

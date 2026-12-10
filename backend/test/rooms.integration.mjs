@@ -259,7 +259,9 @@ try {
     assert.deepEqual(left.game.fired, before.fired);
     assert.equal(left.game.currentPlayer, before.currentPlayer);
     assert.equal(left.game.stateVersion, before.stateVersion + 1);
-    assert.equal((await request('/api/account/reconnection', { token: owner.token })).data.status, 'reconnect');
+    const recovery = ok(await request('/api/account/reconnection', { token: owner.token }), 'reconnection state includes server timer');
+    assert.equal(recovery.status, 'reconnect');
+    assert.ok(recovery.reconnectSecondsRemaining > 0 && recovery.reconnectSecondsRemaining <= 15);
     const opponentView = ok(await request(`/api/rooms/${room.id}`, { token: opponent.token }), 'opponent sees disconnect state');
     assert.equal(opponentView.game.disconnectedPlayer, owner.record.id);
     const restored = ok(await request(`/api/rooms/${room.id}/reconnect`, { method: 'POST', token: owner.token, body: {} }), 'reconnect before deadline');
